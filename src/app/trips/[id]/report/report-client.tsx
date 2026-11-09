@@ -311,6 +311,10 @@ export function ReportClient({
   setupCandidates,
 }: Props) {
   const hasGroups = groupSummaries.length > 0;
+  // a group trip settles between groups only; once they net out, member-level transfers would just confuse
+  const transfers: Array<Settlement & { fromIsGroup?: boolean; toIsGroup?: boolean }> = hasGroups
+    ? groupSettlements
+    : settlements;
   // bill rows only carry names; groupName is the member's group label when the trip has groups
   const groupOf = Object.fromEntries(perPerson.map((p) => [p.name, p.groupName]));
   const [tab, setTab] = useState<Tab>("settlement");
@@ -483,7 +487,7 @@ export function ReportClient({
         )}
 
         {tab === "settlement" &&
-          (settlements.length === 0 && groupSettlements.length === 0 ? (
+          (transfers.length === 0 ? (
             perPerson.length === 0 ? (
               emptyState("ยังไม่มีรายการ")
             ) : (
@@ -492,16 +496,14 @@ export function ReportClient({
                   <Check className="size-7" strokeWidth={3} />
                 </span>
                 <p className="mt-4 text-title3 font-bold">ไม่ต้องโอน</p>
-                <p className="mt-1 text-subhead text-label-2">ทุกคนจ่ายพอดี</p>
+                <p className="mt-1 text-subhead text-label-2">
+                  {hasGroups ? "ทุกกลุ่มเคลียร์กันครบแล้ว" : "ทุกคนจ่ายพอดี"}
+                </p>
               </div>
             )
-          ) : groupSettlements.length > 0 ? (
-            <Section header={`ต้องโอน ${groupSettlements.length} รายการ`} as="ul" inset="3rem">
-              {groupSettlements.map((s, i) => settlementRow(i, s))}
-            </Section>
           ) : (
-            <Section header={`ต้องโอน ${settlements.length} รายการ`} as="ul" inset="3rem">
-              {settlements.map((s, i) => settlementRow(i, s))}
+            <Section header={`ต้องโอน ${transfers.length} รายการ`} as="ul" inset="3rem">
+              {transfers.map((s, i) => settlementRow(i, s))}
             </Section>
           ))}
       </div>
