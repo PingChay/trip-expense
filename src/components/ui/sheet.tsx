@@ -17,11 +17,14 @@ export function Sheet({
   header,
   children,
   labelledBy,
+  onClose,
 }: {
   ref: RefObject<HTMLDialogElement | null>;
   header: ReactNode;
   children: ReactNode;
   labelledBy?: string;
+  /** after the sheet closes, however it was dismissed */
+  onClose?: () => void;
 }) {
   const drag = useRef<{ startY: number; dy: number } | null>(null);
 
@@ -41,6 +44,7 @@ export function Sheet({
       onClose={(e) => {
         e.currentTarget.style.transform = "";
         e.currentTarget.style.transition = "";
+        onClose?.();
       }}
     >
       <div

@@ -106,6 +106,7 @@ async function qrImageFile({
 }
 
 type PaymentRecord = { tripId: string; from: string; fromMemberId: string; toMemberId: string };
+type Transfer = { to: string; owner: string; promptpay: string; amount: number; payment: PaymentRecord };
 
 /**
  * QR button for one settlement row; opens a sheet with a PromptPay QR for the exact amount.
@@ -126,28 +127,40 @@ export function PromptPayQrButton({
 }) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  // The transfer as it was when the sheet opened. Recording a payment (here or on another phone)
+  // recomputes the summary and can hand this row another transfer; the open sheet must keep
+  // showing, and recording, the one its QR was paid for.
+  const [opened, setOpened] = useState<Transfer | null>(null);
+  const shown: Transfer = opened ?? { to, owner, promptpay, amount, payment };
   const [copied, setCopied] = useState(false);
   // made when the sheet opens, so tapping save can hand it to the share sheet while the tap still counts
   const [qrFile, setQrFile] = useState<File | null>(null);
+  const openCount = useRef(0);
   const [saved, setSaved] = useState(false);
   const [isRecording, startRecording] = useTransition();
   const [recorded, setRecorded] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
   const titleId = useId();
 
+  const formatAmount = (value: number) =>
+    value.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const amountText = formatAmount(shown.amount);
+  const payload = promptPayPayload(shown.promptpay, shown.amount);
+
   function confirmPayment() {
+    const transfer = shown;
     setRecordError(null);
     startRecording(async () => {
       try {
-        await recordPayment(payment.tripId, {
-          fromMemberId: payment.fromMemberId,
-          toMemberId: payment.toMemberId,
-          amount,
+        await recordPayment(transfer.payment.tripId, {
+          fromMemberId: transfer.payment.fromMemberId,
+          toMemberId: transfer.payment.toMemberId,
+          amount: transfer.amount,
           currency: "THB",
-          title: `${payment.from} โอนให้ ${to}`,
+          title: `${transfer.payment.from} โอนให้ ${transfer.to}`,
         });
         setRecorded(true);
-        // let the confirmation register before the row (and this dialog) leaves the page
+        // let the confirmation register before the dialog closes
         setTimeout(() => {
           dialogRef.current?.close();
           router.refresh();
@@ -170,16 +183,31 @@ export function PromptPayQrButton({
     return () => clearTimeout(timer);
   }, [saved]);
 
-  const amountText = amount.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const payload = promptPayPayload(promptpay, amount);
-
   function openSheet() {
+    const transfer: Transfer = { to, owner, promptpay, amount, payment };
+    const thisOpen = ++openCount.current;
+    setOpened(transfer);
+    setRecorded(false);
+    setRecordError(null);
+    setSaved(false);
+    setQrFile(null);
     dialogRef.current?.showModal();
-    if (!qrFile) {
-      qrImageFile({ payload, to, owner, amountText, promptpayText: formatPromptPay(promptpay) })
-        .then(setQrFile)
-        .catch(() => setQrFile(null));
-    }
+    qrImageFile({
+      payload: promptPayPayload(transfer.promptpay, transfer.amount),
+      to: transfer.to,
+      owner: transfer.owner,
+      amountText: formatAmount(transfer.amount),
+      promptpayText: formatPromptPay(transfer.promptpay),
+    })
+      // a picture made for an earlier opening must not be saved for this one
+      .then((file) => thisOpen === openCount.current && setQrFile(file))
+      .catch(() => {});
+  }
+
+  function closeSheet() {
+    openCount.current++;
+    setOpened(null);
+    setQrFile(null);
   }
 
   async function saveQr() {
@@ -208,7 +236,7 @@ export function PromptPayQrButton({
       <button
         type="button"
         onClick={openSheet}
-        aria-label={`QR พร้อมเพย์ โอนให้ ${to} ${amountText} บาท`}
+        aria-label={`QR พร้อมเพย์ โอนให้ ${to} ${formatAmount(amount)} บาท`}
         className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-tint text-white transition-transform duration-150 after:absolute after:-inset-1 after:content-[''] active:scale-90"
       >
         <QrCode className="size-[18px]" strokeWidth={2.25} />
@@ -217,9 +245,12 @@ export function PromptPayQrButton({
       <Sheet
         ref={dialogRef}
         labelledBy={titleId}
+        onClose={closeSheet}
         header={
           <>
-            <p id={titleId} className="text-subhead text-label-2">โอนให้ {to}</p>
+            <p id={titleId} className="text-subhead text-label-2">
+              {shown.payment.from} โอนให้ {shown.to}
+            </p>
             <p className="mt-0.5 text-title1 font-bold tabular-nums">{amountText} ฿</p>
           </>
         }
@@ -237,14 +268,16 @@ export function PromptPayQrButton({
 
         <div className="mt-5 flex min-h-11 items-center justify-between gap-3 rounded-2xl bg-fill-3 py-2 pl-4 pr-2">
           <div className="min-w-0">
-            <p className="text-footnote text-label-2">พร้อมเพย์{owner !== to ? ` ของ ${owner}` : ""}</p>
-            <p className="font-medium tabular-nums">{formatPromptPay(promptpay)}</p>
+            <p className="text-footnote text-label-2">
+              พร้อมเพย์{shown.owner !== shown.to ? ` ของ ${shown.owner}` : ""}
+            </p>
+            <p className="font-medium tabular-nums">{formatPromptPay(shown.promptpay)}</p>
           </div>
           <Button
             variant="secondary"
             size="sm"
             onClick={async () => {
-              await navigator.clipboard.writeText(promptpay);
+              await navigator.clipboard.writeText(shown.promptpay);
               setCopied(true);
             }}
           >
@@ -269,7 +302,7 @@ export function PromptPayQrButton({
                 {isRecording ? "กำลังบันทึก..." : "จ่ายเงินเรียบร้อยแล้ว"}
               </Button>
               <p className={`mt-2.5 text-center text-footnote ${recordError ? "text-negative" : "text-label-2"}`}>
-                {recordError ?? `กดหลังโอนแล้ว ระบบจะบันทึกบิลการจ่ายเงิน ${payment.from} → ${to}`}
+                {recordError ?? `กดหลังโอนแล้ว ระบบจะบันทึกบิลการจ่ายเงิน ${shown.payment.from} → ${shown.to}`}
               </p>
             </>
           )}
@@ -296,6 +329,9 @@ export function PromptPaySetupButton({
 }) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  // who the sheet was opened for; the row can be handed another receiver while it is open
+  const [opened, setOpened] = useState<{ to: string; candidates: SetupCandidate[] } | null>(null);
+  const shown = opened ?? { to, candidates };
   const [ownerId, setOwnerId] = useState(candidates[0]?.id ?? "");
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -324,7 +360,13 @@ export function PromptPaySetupButton({
     <>
       <button
         type="button"
-        onClick={() => dialogRef.current?.showModal()}
+        onClick={() => {
+          setOpened({ to, candidates });
+          setOwnerId(candidates[0]?.id ?? "");
+          setValue("");
+          setError(null);
+          dialogRef.current?.showModal();
+        }}
         aria-label={`ตั้งค่าพร้อมเพย์ของ ${to}`}
         title="ตั้งค่าพร้อมเพย์เพื่อสร้าง QR"
         className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-3 text-tint transition-transform duration-150 after:absolute after:-inset-1 after:content-[''] active:scale-90"
@@ -335,10 +377,11 @@ export function PromptPaySetupButton({
       <Sheet
         ref={dialogRef}
         labelledBy={`${fieldId}-title`}
+        onClose={() => setOpened(null)}
         header={
           <>
             <p id={`${fieldId}-title`} className="text-title3 font-bold">ตั้งค่าพร้อมเพย์</p>
-            <p className="mt-0.5 text-subhead text-label-2">ใช้สร้าง QR รับเงินของ {to}</p>
+            <p className="mt-0.5 text-subhead text-label-2">ใช้สร้าง QR รับเงินของ {shown.to}</p>
           </>
         }
       >
@@ -349,11 +392,11 @@ export function PromptPaySetupButton({
             save();
           }}
         >
-          {candidates.length > 1 && (
+          {shown.candidates.length > 1 && (
             <div className="space-y-2">
               <p id={`${fieldId}-owner`} className="px-1 text-footnote text-label-2">ใช้พร้อมเพย์ของ</p>
               <div role="radiogroup" aria-labelledby={`${fieldId}-owner`} className="flex flex-wrap gap-2">
-                {candidates.map((candidate) => {
+                {shown.candidates.map((candidate) => {
                   const selected = candidate.id === ownerId;
                   return (
                     <button
